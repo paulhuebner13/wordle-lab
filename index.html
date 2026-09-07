@@ -1,0 +1,298 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <meta name="description" content="Wordle opener analysis, word coverage comparison, and an entropy-based Wordle solver." />
+  <title>Wordle Lab</title>
+  <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+  <link rel="stylesheet" href="styles.css" />
+</head>
+<body>
+  <div class="page-shell">
+    <header class="topbar">
+      <a class="brand" href="#" aria-label="Wordle Lab home">
+        <span class="brand-mark">
+          <span>W</span><span>L</span>
+        </span>
+        <span>
+          <strong>Wordle Lab</strong>
+          <small>Coverage & solver</small>
+        </span>
+      </a>
+
+      <div class="dictionary-tools">
+        <div class="dictionary-status">
+          <span class="status-dot"></span>
+          <span id="dictionaryStatus">Loading dictionary…</span>
+        </div>
+        <label class="button button-secondary upload-button">
+          Load custom list
+          <input id="dictionaryUpload" type="file" accept=".txt,text/plain" hidden />
+        </label>
+      </div>
+    </header>
+
+    <main>
+      <section class="hero">
+        <div>
+          <p class="eyebrow">WORDLE ANALYSIS TOOLKIT</p>
+          <h1>Pick better words.<br />Solve with less guessing.</h1>
+          <p class="hero-copy">
+            Rank opening words by English dictionary letter frequency, compare your own one- or two-word combinations,
+            and use exact Wordle feedback to find the strongest next guess.
+          </p>
+        </div>
+
+        <div class="hero-stat-card">
+          <span class="stat-label">Dictionary</span>
+          <strong id="heroWordCount">—</strong>
+          <span class="stat-caption">valid five-letter words</span>
+        </div>
+      </section>
+
+      <nav class="tabs" aria-label="Main sections">
+        <button class="tab active" data-tab="openers">Best Openers</button>
+        <button class="tab" data-tab="compare">Word Check</button>
+        <button class="tab" data-tab="solver">Solver</button>
+        <button class="tab" data-tab="method">Method</button>
+      </nav>
+
+      <section id="openers" class="tab-panel active">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">FREQUENCY COVERAGE</p>
+            <h2>Best opening choices</h2>
+          </div>
+          <p>
+            Each letter counts once. Two-word combinations are required to use ten different letters.
+          </p>
+        </div>
+
+        <div class="results-grid">
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <span class="panel-kicker">ONE WORD</span>
+                <h3>Top 10 single openers</h3>
+              </div>
+              <span class="pill">5 letters</span>
+            </div>
+            <div id="singleResults" class="ranking-list loading-list">
+              <div class="loading-line"></div>
+              <div class="loading-line"></div>
+              <div class="loading-line"></div>
+            </div>
+          </article>
+
+          <article class="panel">
+            <div class="panel-header">
+              <div>
+                <span class="panel-kicker">TWO WORDS</span>
+                <h3>Top 10 combinations</h3>
+              </div>
+              <span class="pill">10 unique letters</span>
+            </div>
+            <div id="pairResults" class="ranking-list loading-list">
+              <div class="loading-line"></div>
+              <div class="loading-line"></div>
+              <div class="loading-line"></div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="compare" class="tab-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">MANUAL ANALYSIS</p>
+            <h2>Check your own words</h2>
+          </div>
+          <p>
+            Enter one or two five-letter words. Repeated letters only contribute once to the total coverage.
+          </p>
+        </div>
+
+        <div class="compare-layout">
+          <article class="panel compare-form-panel">
+            <div class="field-group">
+              <label for="wordOne">Word 1</label>
+              <input id="wordOne" maxlength="5" autocomplete="off" spellcheck="false" placeholder="RAISE" />
+            </div>
+            <div class="plus-sign">+</div>
+            <div class="field-group">
+              <label for="wordTwo">Word 2 <span>optional</span></label>
+              <input id="wordTwo" maxlength="5" autocomplete="off" spellcheck="false" placeholder="CLOUT" />
+            </div>
+            <button id="analyzeButton" class="button button-primary">Analyze coverage</button>
+            <p id="compareError" class="form-error" role="alert"></p>
+          </article>
+
+          <article class="panel score-panel">
+            <p class="panel-kicker">COVERAGE SCORE</p>
+            <div class="big-score"><span id="manualScore">—</span><small>%</small></div>
+            <div class="score-bar">
+              <span id="manualScoreBar"></span>
+            </div>
+
+            <div class="score-meta">
+              <div>
+                <span>Unique letters</span>
+                <strong id="manualUniqueCount">—</strong>
+              </div>
+              <div>
+                <span>Overlap</span>
+                <strong id="manualOverlap">—</strong>
+              </div>
+            </div>
+
+            <div>
+              <span class="muted-label">Covered letters</span>
+              <div id="manualLetters" class="letter-chips empty">Enter a word to begin</div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section id="solver" class="tab-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">INTERACTIVE SOLVER</p>
+            <h2>Find the next best guess</h2>
+          </div>
+          <p>
+            Type your guess, click each tile to cycle grey → yellow → green, then apply the result.
+          </p>
+        </div>
+
+        <div class="solver-layout">
+          <article class="panel solver-board-panel">
+            <div class="solver-toolbar">
+              <div>
+                <span class="muted-label">Guess history</span>
+                <strong id="guessCounter">0 / 6</strong>
+              </div>
+              <div class="toolbar-actions">
+                <button id="undoGuess" class="text-button" disabled>Undo</button>
+                <button id="resetSolver" class="text-button" disabled>Reset</button>
+              </div>
+            </div>
+
+            <div id="historyRows" class="history-rows"></div>
+
+            <div class="draft-area">
+              <label for="solverGuess">Current guess</label>
+              <input id="solverGuess" maxlength="5" autocomplete="off" autocapitalize="characters" spellcheck="false" placeholder="TYPE 5 LETTERS" />
+              <div id="draftTiles" class="wordle-row" aria-label="Feedback tiles"></div>
+              <div class="feedback-legend">
+                <span><i class="legend-box absent"></i>Absent</span>
+                <span><i class="legend-box present"></i>Present</span>
+                <span><i class="legend-box correct"></i>Correct</span>
+              </div>
+              <button id="applyFeedback" class="button button-primary full-width">Apply feedback</button>
+              <p id="solverError" class="form-error" role="alert"></p>
+            </div>
+          </article>
+
+          <aside class="solver-side">
+            <article class="panel recommendation-card">
+              <div class="recommendation-topline">
+                <span class="panel-kicker">NEXT GUESS</span>
+                <span id="solverMode" class="pill">Frequency opener</span>
+              </div>
+
+              <div id="recommendationLoading" class="solver-loading hidden">
+                <span class="spinner"></span>
+                Calculating information gain…
+              </div>
+
+              <div id="recommendationContent">
+                <div id="bestSuggestion" class="suggestion-word">—</div>
+                <p id="suggestionExplanation" class="recommendation-copy">
+                  Load a dictionary to generate a suggestion.
+                </p>
+              </div>
+
+              <div class="candidate-stat">
+                <span>Possible answers remaining</span>
+                <strong id="candidateCount">—</strong>
+              </div>
+            </article>
+
+            <article class="panel">
+              <div class="panel-header compact">
+                <div>
+                  <span class="panel-kicker">ALTERNATIVES</span>
+                  <h3>Next-best guesses</h3>
+                </div>
+              </div>
+              <div id="solverSuggestions" class="mini-ranking">
+                <div class="empty-state">Suggestions appear here after the dictionary loads.</div>
+              </div>
+            </article>
+          </aside>
+        </div>
+      </section>
+
+      <section id="method" class="tab-panel">
+        <div class="section-heading">
+          <div>
+            <p class="eyebrow">HOW IT WORKS</p>
+            <h2>Two different scoring systems</h2>
+          </div>
+          <p>
+            Opening coverage and actual Wordle solving are related, but they are not the same optimization problem.
+          </p>
+        </div>
+
+        <div class="method-grid">
+          <article class="panel method-card">
+            <span class="method-number">01</span>
+            <h3>Opening coverage</h3>
+            <p>
+              The opener ranking uses the English dictionary letter frequencies below. A letter is counted only once,
+              so repeated letters do not increase the score.
+            </p>
+          </article>
+
+          <article class="panel method-card">
+            <span class="method-number">02</span>
+            <h3>Solver filtering</h3>
+            <p>
+              Every feedback row is matched against every possible answer using Wordle's green-first, then yellow
+              duplicate-letter logic. Impossible candidates are removed.
+            </p>
+          </article>
+
+          <article class="panel method-card">
+            <span class="method-number">03</span>
+            <h3>Next-guess entropy</h3>
+            <p>
+              The solver groups remaining answers by the feedback pattern a guess would produce and favors guesses
+              that split the candidate set into the most informative groups.
+            </p>
+          </article>
+        </div>
+
+        <article class="panel frequency-panel">
+          <div class="panel-header">
+            <div>
+              <span class="panel-kicker">SOURCE VALUES</span>
+              <h3>English dictionary letter frequency</h3>
+            </div>
+            <span class="pill">Total ≈ 99.63%</span>
+          </div>
+          <div id="frequencyGrid" class="frequency-grid"></div>
+        </article>
+      </section>
+    </main>
+
+    <footer>
+      <span>Wordle Lab</span>
+      <span>All calculations run locally in your browser.</span>
+    </footer>
+  </div>
+
+  <script src="app.js"></script>
+</body>
+</html>
