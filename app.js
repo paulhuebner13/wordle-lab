@@ -8,6 +8,9 @@ const LETTER_FREQUENCY = {
 const state = {
   words: [],
   preferred: new Set(),
+  sourcePreferred: new Set(),
+  requiredOpeners: [],
+  openerError: "",
   validSet: new Set(),
   openerResults: {},
   openerRequestId: 0,
@@ -25,7 +28,7 @@ document.addEventListener("DOMContentLoaded", () => {
   cacheElements();
   bindTabs();
   bindCompare();
-  els.openerSize.addEventListener("input", renderOpenerRankings);
+  bindOpeners();
   els.solverSuggestions.addEventListener("click", selectSuggestion);
   els.possibleAnswers.addEventListener("click", selectSuggestion);
   els.bestSuggestion.addEventListener("click", () => fillGuess(els.bestSuggestion.textContent));
@@ -38,8 +41,8 @@ document.addEventListener("DOMContentLoaded", () => {
 
 function cacheElements() {
   [
-    "dictionaryStatus", "dictionaryUpload", "heroWordCount", "openerResults", "openerSize", "openerSizeLabel", "openerMode", "possibleAnswers", "preferredCount", "forceStatus",
-    "wordOne", "wordTwo", "analyzeButton", "compareError", "manualScore", "manualScoreBar",
+    "dictionaryStatus", "dictionaryUpload", "openerResults", "openerSize", "openerSizeLabel", "openerMode", "possibleAnswers", "preferredCount", "forceStatus",
+    "requiredWords", "requiredForm", "requiredError", "compareWords", "compareForm", "manualMissing", "analyzeButton", "compareError", "manualScore", "manualScoreBar",
     "manualUniqueCount", "manualOverlap", "manualLetters", "solverGuess", "draftTiles",
     "applyFeedback", "solverError", "historyRows", "guessCounter", "undoGuess", "resetSolver",
     "bestSuggestion", "suggestionExplanation", "candidateCount", "solverSuggestions",
@@ -58,16 +61,43 @@ function bindTabs() {
   });
 }
 
+function splitWords(text) {
+  return text.toLowerCase().trim().split(/[\s,;]+/).filter(Boolean);
+}
 function bindCompare() {
-  [els.wordOne, els.wordTwo].forEach(input => {
-    input.addEventListener("input", () => {
-      input.value = input.value.replace(/[^a-zA-Z]/g, "").slice(0, 5).toUpperCase();
-    });
-    input.addEventListener("keydown", event => {
-      if (event.key === "Enter") analyzeManualWords();
-    });
+  els.compareForm.addEventListener("submit", event => {
+    event.preventDefault(); analyzeManualWords();
   });
-  els.analyzeButton.addEventListener("click", analyzeManualWords);
+  els.compareWords.addEventListener("input", analyzeManualWords);
+}
+function bindOpeners() {
+  let timer;
+  function apply() { clearTimeout(timer); updateRequiredOpeners(); }
+  els.requiredForm.addEventListener("submit", event => { event.preventDefault(); apply(); });
+  els.requiredWords.addEventListener("input", () => {
+    clearTimeout(timer);
+    // Never show results for outdated required words.
+    state.openerRequestId++; state.openerWorker?.terminate();
+    state.openerResults={}; state.openerError=""; renderOpenerRankings();
+    timer=setTimeout(apply,250);
+  });
+  els.openerSize.addEventListener("input", () => {
+    if(Number(els.openerSize.value)<state.requiredOpeners.length) els.openerSize.value=state.requiredOpeners.length;
+    renderOpenerRankings();
+  });
+}
+function updateRequiredOpeners() {
+  const raw=splitWords(els.requiredWords.value), required=[...new Set(raw)];
+  state.openerError="";
+  if (required.length>6) state.openerError="Maximum 6 required words.";
+  else if (required.some(w=>!state.preferred.has(w))) state.openerError=`Not in solution list: ${required.filter(w=>!state.preferred.has(w)).map(w=>w.toUpperCase()).join(", ")}`;
+  els.requiredError.textContent=state.openerError;
+  if (state.openerError) {
+    state.openerRequestId++; state.openerWorker?.terminate(); state.openerResults={}; renderOpenerRankings(); return;
+  }
+  state.requiredOpeners=required;
+  if (Number(els.openerSize.value)<required.length) els.openerSize.value=required.length;
+  startOpeners();
 }
 
 function bindDictionaryUpload() {
@@ -75,7 +105,7 @@ function bindDictionaryUpload() {
     const file = event.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    useDictionaryText(text, file.name, state.preferred);
+    useDictionaryText(text, file.name, state.sourcePreferred);
     event.target.value = "";
   });
 }
@@ -122,12 +152,13 @@ function useDictionaryText(text, label, preferred = new Set(), bundled = false) 
   if (!words.length) { setDictionaryStatus("No valid five-letter words", false); return; }
   state.words = words;
   state.validSet = new Set(words);
+  state.sourcePreferred = new Set(preferred);
   state.preferred = new Set([...preferred].filter(w => state.validSet.has(w)));
   state.bundled = bundled;
   state.openerResults = {};
   setDictionaryStatus(`${words.length.toLocaleString()} valid · ${state.preferred.size.toLocaleString()} preferred`, true);
-  els.heroWordCount.textContent = words.length.toLocaleString();
-  startOpeners(); resetSolver();
+  updateRequiredOpeners(); resetSolver();
+  analyzeManualWords();
 }
 
 function setDictionaryStatus(text, ready) {
@@ -152,22 +183,29 @@ function coverageScore(input) {
 
 async function startOpeners() {
   const requestId = ++state.openerRequestId;
-  state.openerWorker?.terminate(); renderOpenerRankings();
-  if (state.bundled) {
+  state.openerWorker?.terminate(); state.openerResults={}; renderOpenerRankings();
+  const words=[...state.preferred];
+  if (!words.length) { els.openerResults.textContent="No solution words available."; return; }
+  if (state.bundled && !state.requiredOpeners.length) {
     try {
-      const response = await fetch("opener-results.json");
+      const response = await fetch("opener-results.json?v=3");
       if (!response.ok) throw new Error("Missing cache");
       const data = await response.json();
       if (requestId !== state.openerRequestId) return;
-      if (data.fingerprint !== dictionaryFingerprint(state.words)) throw new Error("Stale cache");
+      if (data.version!==3 || data.fingerprint !== dictionaryFingerprint(words)) throw new Error("Stale cache");
       state.openerResults = data.results; renderOpenerRankings(); return;
     } catch { if(requestId !== state.openerRequestId) return; }
   }
   if (!window.Worker) { els.openerResults.textContent = "Web Workers required."; return; }
-  const worker = state.openerWorker = new Worker("opener-worker.js");
-  worker.onmessage = ({data}) => { if(data.requestId!==state.openerRequestId) return; state.openerResults[data.size]=data.results; renderOpenerRankings(); };
-  worker.onerror = () => { els.openerResults.textContent = "Opener calculation failed."; };
-  worker.postMessage({requestId,words:state.words});
+  const worker = state.openerWorker = new Worker("opener-worker.js?v=3");
+  worker.onmessage = ({data}) => {
+    if(data.requestId!==state.openerRequestId) return;
+    if(data.error){state.openerError=data.error;renderOpenerRankings();worker.terminate();return;}
+    state.openerResults[data.size]=data.results; renderOpenerRankings();
+    if(data.size===6){worker.terminate();if(state.openerWorker===worker)state.openerWorker=null;}
+  };
+  worker.onerror = () => { if(requestId===state.openerRequestId){state.openerError="Calculation failed.";renderOpenerRankings();} };
+  worker.postMessage({requestId,words,required:state.requiredOpeners});
 }
 function dictionaryFingerprint(words) {
   let hash=2166136261;
@@ -177,48 +215,34 @@ function dictionaryFingerprint(words) {
 function renderOpenerRankings() {
   const n=Number(els.openerSize.value);
   els.openerSizeLabel.textContent = `${n} ${n===1?'word':'words'}`;
-  els.openerMode.textContent = n<=2 ? "Exact ranking" : "Best found · beam search";
+  els.openerMode.textContent = n-state.requiredOpeners.length<=2 ? "Exact" : "Best found";
+  if(state.openerError){els.openerResults.textContent=els.requiredError.textContent?"":state.openerError;return;}
   const results=state.openerResults[n];
   if(!results) { els.openerResults.innerHTML='<div class="empty-state">Calculating combinations…</div>'; return; }
   els.openerResults.innerHTML=results.map((r,i)=>{
     const covered=[...new Set(r.words.join(''))].sort().join('').toUpperCase();
     const missing=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(c=>!covered.includes(c)).join('');
-    return `<div class="rank-row"><span class="rank-number">${String(i+1).padStart(2,'0')}</span><div class="rank-word">${r.words.join(' + ').toUpperCase()}<small>Covered: ${covered} · Missing: ${missing||'None'}</small></div><div class="rank-score"><strong>${r.count}/26</strong><span>${r.score.toFixed(2)}% weighted</span></div></div>`;
+    return `<div class="rank-row"><span class="rank-number">${String(i+1).padStart(2,'0')}</span><div class="rank-word">${r.words.join(' + ').toUpperCase()}<small>${covered} · Missing: ${missing||'—'}</small></div><div class="rank-score"><strong>${r.count}/26</strong><span>${r.score.toFixed(2)}% weighted</span></div></div>`;
   }).join('') || '<div class="empty-state">Not enough distinct words.</div>';
 }
 
 function analyzeManualWords() {
-  els.compareError.textContent = "";
-
-  const first = els.wordOne.value.trim().toLowerCase();
-  const second = els.wordTwo.value.trim().toLowerCase();
-
-  if (!/^[a-z]{5}$/.test(first)) {
-    els.compareError.textContent = "Word 1 must contain exactly five letters.";
-    return;
-  }
-
-  if (second && !/^[a-z]{5}$/.test(second)) {
-    els.compareError.textContent = "Word 2 must contain exactly five letters.";
-    return;
-  }
-
-  const words = second ? [first, second] : [first];
-  const combined = words.join("");
-  const unique = [...new Set(combined)].sort();
-  const score = coverageScore(combined);
-  const overlap = second
-    ? [...new Set(first)].filter(letter => new Set(second).has(letter)).sort()
-    : [];
-
-  els.manualScore.textContent = score.toFixed(2);
-  els.manualScoreBar.style.width = `${Math.min(score, 100)}%`;
-  els.manualUniqueCount.textContent = unique.length;
-  els.manualOverlap.textContent = second ? (overlap.length ? overlap.join("").toUpperCase() : "None") : "—";
-  els.manualLetters.classList.remove("empty");
-  els.manualLetters.innerHTML = unique.map(letter =>
-    `<span class="letter-chip">${letter.toUpperCase()}</span>`
-  ).join("");
+  const words=splitWords(els.compareWords.value);
+  const invalid=words.filter(w=>! /^[a-z]{5}$/.test(w));
+  els.compareError.textContent=invalid.length?"Use five-letter words.":"";
+  const valid=words.length && !invalid.length;
+  const unique=valid?[...new Set(words.join(""))].sort():[];
+  const score=valid?coverageScore(words.join("")):0;
+  const counts=new Map();
+  if(valid) for(const word of words) for(const c of new Set(word)) counts.set(c,(counts.get(c)||0)+1);
+  const overlap=[...counts].filter(([,n])=>n>1).map(([c])=>c).sort();
+  els.manualScore.textContent=valid?score.toFixed(2):"—";
+  els.manualScoreBar.style.width=`${Math.min(score,100)}%`;
+  els.manualUniqueCount.textContent=valid?`${unique.length}/26`:"—";
+  els.manualOverlap.textContent=valid?(overlap.join("").toUpperCase()||"None"):"—";
+  els.manualLetters.classList.toggle("empty",!valid);
+  els.manualLetters.innerHTML=unique.map(c=>`<span class="letter-chip">${c.toUpperCase()}</span>`).join("");
+  els.manualMissing.textContent=valid?([..."abcdefghijklmnopqrstuvwxyz"].filter(c=>!counts.has(c)).join(" ").toUpperCase()||"None"):"—";
 }
 
 function renderDraftTiles() {
@@ -359,7 +383,7 @@ function renderPossibleAnswers() {
   const order=(a,b)=>coverageScore(b)-coverageScore(a)||a.localeCompare(b);
   preferred.sort(order); other.sort(order);
   els.preferredCount.textContent=`${preferred.length.toLocaleString()} preferred / ${state.candidates.length.toLocaleString()} total`;
-  els.possibleAnswers.innerHTML=[...preferred,...other].slice(0,5).map(w=>`<button type="button" class="mini-row suggestion-button" data-guess="${w}"><strong>${w.toUpperCase()}</strong><span>${state.preferred.has(w)?'Preferred answer':'Other valid answer'}</span></button>`).join('')||'<div class="empty-state">No matching answers.</div>';
+  els.possibleAnswers.innerHTML=[...preferred,...other].slice(0,5).map(w=>`<button type="button" class="mini-row suggestion-button" data-guess="${w}"><strong>${w.toUpperCase()}</strong><span>${state.preferred.has(w)?'Preferred':'Other'}</span></button>`).join('')||'<div class="empty-state">No matching answers.</div>';
 }
 function cancelSolver() { state.solverRequestId++; state.solverWorker?.terminate(); state.solverWorker=null; }
 function refreshSolver() {
@@ -368,22 +392,22 @@ function refreshSolver() {
   els.candidateCount.textContent=n.toLocaleString();
   els.bestSuggestion.disabled=true; els.bestSuggestion.textContent="—"; els.solverSuggestions.innerHTML="";
   els.applyFeedback.disabled=turns===0||state.history.some(r=>r.key===242);
-  if(!n){els.solverMode.textContent="Check feedback";els.suggestionExplanation.textContent="No valid word matches every feedback row.";els.forceStatus.textContent="Unknown · inconsistent feedback";return;}
-  if(state.history.some(r=>r.key===242)){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.solverMode.textContent="Solved";els.suggestionExplanation.textContent="All five letters are green.";els.forceStatus.textContent="Solved";return;}
+  if(!n){els.solverMode.textContent="Check feedback";els.suggestionExplanation.textContent="No matching words.";els.forceStatus.textContent="Unknown · invalid feedback";return;}
+  if(state.history.some(r=>r.key===242)){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.solverMode.textContent="Solved";els.suggestionExplanation.textContent="";els.forceStatus.textContent="Solved";return;}
   if(!turns){els.solverMode.textContent="No turns left";els.suggestionExplanation.textContent="Six guesses used.";els.forceStatus.textContent="No · no guesses left";return;}
-  if(n===1){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.bestSuggestion.disabled=false;els.solverMode.textContent="One candidate";els.suggestionExplanation.textContent="Only one valid answer remains.";els.forceStatus.textContent="Yes · guaranteed in 1 guess";return;}
+  if(n===1){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.bestSuggestion.disabled=false;els.solverMode.textContent="One candidate";els.suggestionExplanation.textContent="";els.forceStatus.textContent="Yes · guaranteed in 1 guess";return;}
   requestSolverSuggestions(turns);
 }
 async function requestSolverSuggestions(turns) {
   const requestId=state.solverRequestId; showRecommendationLoading();
-  els.forceStatus.textContent=state.candidates.length<=turns?"Yes · guess remaining candidates in sequence":"Checking…";
+  els.forceStatus.textContent=state.candidates.length<=turns?"Yes · sequential guesses":"Checking…";
   if(state.bundled && state.history.length===0) {
     try {const response=await fetch("initial-solver.json");if(!response.ok)throw new Error();const data=await response.json();if(requestId!==state.solverRequestId)return;if(data.fingerprint!==dictionaryFingerprint(state.words))throw new Error();showSolverSuggestions(data.suggestions,data.force);return;}catch{if(requestId!==state.solverRequestId)return;}
   }
   if(!window.Worker){hideRecommendationLoading();els.suggestionExplanation.textContent="Web Worker support required.";els.forceStatus.textContent="Unknown";return;}
   const worker=state.solverWorker=new Worker("solver-worker.js");
   worker.onmessage=({data})=>{if(data.requestId!==state.solverRequestId)return;showSolverSuggestions(data.suggestions,data.force);worker.terminate();if(state.solverWorker===worker)state.solverWorker=null;};
-  worker.onerror=()=>{if(requestId!==state.solverRequestId)return;hideRecommendationLoading();els.suggestionExplanation.textContent="Calculation failed. Undo or reset to retry.";els.forceStatus.textContent="Unknown";};
+  worker.onerror=()=>{if(requestId!==state.solverRequestId)return;hideRecommendationLoading();els.suggestionExplanation.textContent="Calculation failed.";els.forceStatus.textContent="Unknown";};
   worker.postMessage({requestId,candidates:state.candidates,allWords:state.words,turns});
 }
 function showRecommendationLoading() {els.recommendationLoading.classList.remove("hidden");els.recommendationContent.classList.add("hidden");els.solverMode.textContent="Calculating";}
@@ -394,8 +418,8 @@ function showSolverSuggestions(suggestions,force) {
   const best=suggestions[0], turns=6-state.history.length;
   els.bestSuggestion.textContent=best.word.toUpperCase();els.bestSuggestion.disabled=false;
   els.solverMode.textContent=force.status==='yes'?'Proven strategy':turns===1?'Final guess':turns===2?'Worst-case split':'Full entropy';
-  els.suggestionExplanation.textContent=`${best.entropy.toFixed(3)} bits · at most ${best.worst} candidates after a non-winning result. ${best.isCandidate?'Possible answer.':'Information probe.'}`;
-  els.forceStatus.textContent=force.status==='yes'?`Yes · guaranteed within ${turns} remaining guesses, starting with ${best.word.toUpperCase()}`:force.status==='no'?`No · cannot guarantee a win in ${turns} remaining ${turns===1?'guess':'guesses'}`:'Unknown · no proof found within search limits';
+  els.suggestionExplanation.textContent=`${best.entropy.toFixed(3)} bits · max ${best.worst} remaining · ${best.isCandidate?'Answer':'Probe'}`;
+  els.forceStatus.textContent=force.status==='yes'?`Yes · ≤${turns} guesses`:force.status==='no'?`No · ${turns} left`:'Unknown · not proven';
   els.solverSuggestions.innerHTML=suggestions.slice(1,6).map(item=>`<button type="button" class="mini-row suggestion-button" data-guess="${item.word}"><strong>${item.word.toUpperCase()}</strong><span>${item.entropy.toFixed(3)} bits · ${item.isCandidate?'possible':'probe'}</span></button>`).join('');
 }
 

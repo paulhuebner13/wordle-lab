@@ -1052,3 +1052,23 @@ footer {
 .force-box { display:grid; gap:7px; padding:14px 0; border-top:1px solid var(--border-soft); }
 .force-box strong { font-size:13px; line-height:1.55; }
 .preferred-count { color:var(--muted); font-size:12px; margin:12px 20px; }
+
+/* Compact layout and flexible word inputs */
+.topbar { min-height: 64px; }
+.tabs { margin-top: 20px; }
+.tab-panel { padding: 22px 0 42px; }
+.section-heading { margin-bottom: 14px; }
+.section-heading h2 { font-size: 24px; letter-spacing: -.025em; }
+.panel-header { min-height: 60px; padding: 14px 20px; }
+.panel-header.compact { min-height: 54px; }
+.rank-row { min-height: 54px; padding-top: 8px; padding-bottom: 8px; }
+.required-form { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: end; gap: 8px 12px; padding: 14px 20px; border-bottom: 1px solid var(--border-soft); }
+.required-form input { padding: 10px 12px; font-size: 15px; letter-spacing: .06em; }
+.required-form .form-error { grid-column: 1 / -1; margin: 0; min-height: 0; }
+.form-error:empty, .recommendation-copy:empty { display: none; }
+.field-group textarea { width: 100%; resize: vertical; min-height: 130px; border: 1px solid var(--border); border-radius: 12px; background: var(--surface-2); color: var(--text); padding: 12px; font: inherit; font-size: 17px; font-weight: 650; letter-spacing: .08em; text-transform: uppercase; outline: none; }
+.field-group textarea:focus { border-color: var(--green); }
+.compare-form-panel .button { margin-top: 12px; }
+.missing-row { display: grid; gap: 6px; margin-top: 14px; }
+.missing-row strong { font-size: 13px; overflow-wrap: anywhere; }
+@media (max-width: 650px) { .topbar { min-height: 60px; } .required-form { padding: 12px 15px; } .opener-header .pill { display: inline-block; } .rank-word { letter-spacing: .035em; } }
