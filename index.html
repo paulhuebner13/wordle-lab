@@ -27,7 +27,7 @@
           <span id="dictionaryStatus">Loading dictionary…</span>
         </div>
         <label class="button button-secondary upload-button">
-          Load custom list
+          Load custom valid list
           <input id="dictionaryUpload" type="file" accept=".txt,text/plain" hidden />
         </label>
       </div>
@@ -39,7 +39,7 @@
           <p class="eyebrow">WORDLE ANALYSIS TOOLKIT</p>
           <h1>Pick better words.<br />Solve with less guessing.</h1>
           <p class="hero-copy">
-            Rank opening words by English dictionary letter frequency, compare your own one- or two-word combinations,
+            Rank combinations of up to six words by letter coverage, compare your own words,
             and use exact Wordle feedback to find the strongest next guess.
           </p>
         </div>
@@ -65,41 +65,18 @@
             <h2>Best opening choices</h2>
           </div>
           <p>
-            Each letter counts once. Two-word combinations are required to use ten different letters.
+            Every distinct letter counts once. Maximize unique letters, then weighted frequency. All valid words are eligible.
           </p>
         </div>
 
-        <div class="results-grid">
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <span class="panel-kicker">ONE WORD</span>
-                <h3>Top 10 single openers</h3>
-              </div>
-              <span class="pill">5 letters</span>
-            </div>
-            <div id="singleResults" class="ranking-list loading-list">
-              <div class="loading-line"></div>
-              <div class="loading-line"></div>
-              <div class="loading-line"></div>
-            </div>
-          </article>
-
-          <article class="panel">
-            <div class="panel-header">
-              <div>
-                <span class="panel-kicker">TWO WORDS</span>
-                <h3>Top 10 combinations</h3>
-              </div>
-              <span class="pill">10 unique letters</span>
-            </div>
-            <div id="pairResults" class="ranking-list loading-list">
-              <div class="loading-line"></div>
-              <div class="loading-line"></div>
-              <div class="loading-line"></div>
-            </div>
-          </article>
-        </div>
+        <article class="panel">
+          <div class="panel-header opener-header">
+            <div><span class="panel-kicker">NUMBER OF WORDS</span><h3 id="openerSizeLabel">2 words</h3></div>
+            <div class="opener-slider"><input id="openerSize" type="range" min="1" max="6" value="2" step="1" aria-label="Number of opening words" /><div class="slider-labels"><span>1</span><span>2</span><span>3</span><span>4</span><span>5</span><span>6</span></div></div>
+            <span class="pill" id="openerMode">Exact ranking</span>
+          </div>
+          <div id="openerResults" class="ranking-list"><div class="empty-state">Loading words…</div></div>
+        </article>
       </section>
 
       <section id="compare" class="tab-panel">
@@ -203,22 +180,28 @@
 
               <div id="recommendationLoading" class="solver-loading hidden">
                 <span class="spinner"></span>
-                Calculating information gain…
+                Evaluating valid guesses and checking guarantees…
               </div>
 
               <div id="recommendationContent">
-                <div id="bestSuggestion" class="suggestion-word">—</div>
+                <button type="button" id="bestSuggestion" class="suggestion-word suggestion-button" disabled>—</button>
                 <p id="suggestionExplanation" class="recommendation-copy">
                   Load a dictionary to generate a suggestion.
                 </p>
               </div>
 
+              <div class="force-box"><span class="muted-label">Guaranteed solve?</span><strong id="forceStatus">—</strong></div>
               <div class="candidate-stat">
                 <span>Possible answers remaining</span>
                 <strong id="candidateCount">—</strong>
               </div>
             </article>
 
+            <article class="panel">
+              <div class="panel-header compact"><div><span class="panel-kicker">PREFERRED ANSWERS FIRST</span><h3>Possible solutions</h3></div></div>
+              <p class="preferred-count" id="preferredCount">—</p>
+              <div id="possibleAnswers" class="mini-ranking"></div>
+            </article>
             <article class="panel">
               <div class="panel-header compact">
                 <div>
@@ -251,7 +234,7 @@
             <h3>Opening coverage</h3>
             <p>
               The opener ranking uses the English dictionary letter frequencies below. A letter is counted only once,
-              so repeated letters do not increase the score.
+              so repeated letters do not increase the score. Unique-letter count comes first, weighted coverage breaks ties. Singles and pairs are exact; larger combinations use a beam search.
             </p>
           </article>
 
@@ -259,7 +242,7 @@
             <span class="method-number">02</span>
             <h3>Solver filtering</h3>
             <p>
-              Every feedback row is matched against every possible answer using Wordle's green-first, then yellow
+              Every feedback row is matched against every valid word using Wordle's green-first, then yellow
               duplicate-letter logic. Impossible candidates are removed.
             </p>
           </article>
@@ -269,7 +252,7 @@
             <h3>Next-guess entropy</h3>
             <p>
               The solver groups remaining answers by the feedback pattern a guess would produce and favors guesses
-              that split the candidate set into the most informative groups.
+              that split the full candidate set into the most informative groups. Preferred answers affect only the separate possible-solutions list. With two guesses left, the worst-case split takes priority. A guaranteed strategy is shown only when proven. Large search trees may remain unknown.
             </p>
           </article>
         </div>
@@ -280,7 +263,7 @@
               <span class="panel-kicker">SOURCE VALUES</span>
               <h3>English dictionary letter frequency</h3>
             </div>
-            <span class="pill">Total ≈ 99.63%</span>
+            <span class="pill">Original frequency weights</span>
           </div>
           <div id="frequencyGrid" class="frequency-grid"></div>
         </article>

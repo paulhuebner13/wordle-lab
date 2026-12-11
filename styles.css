@@ -1037,3 +1037,18 @@ footer {
     justify-content: center;
   }
 }
+
+/* Extended opener and solver controls */
+.opener-header { flex-wrap: wrap; }
+.opener-slider { flex: 1 1 230px; max-width: 470px; }
+.opener-slider input { width: 100%; accent-color: var(--green); cursor: pointer; }
+.slider-labels { display:flex; justify-content:space-between; padding: 0 6px; color:var(--muted); font-size:12px; }
+.rank-word { overflow-wrap:anywhere; min-width:0; }
+.suggestion-button { border:0; color:inherit; background:none; cursor:pointer; text-align:left; }
+.suggestion-button:disabled { cursor:default; }
+.mini-row.suggestion-button { width:100%; border-bottom:1px solid var(--border-soft); }
+.suggestion-button:not(:disabled):hover { color:var(--green-bright); }
+.suggestion-word.suggestion-button { padding:0; }
+.force-box { display:grid; gap:7px; padding:14px 0; border-top:1px solid var(--border-soft); }
+.force-box strong { font-size:13px; line-height:1.55; }
+.preferred-count { color:var(--muted); font-size:12px; margin:12px 20px; }

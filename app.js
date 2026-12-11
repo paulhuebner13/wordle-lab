@@ -7,9 +7,11 @@ const LETTER_FREQUENCY = {
 
 const state = {
   words: [],
-  wordObjects: [],
-  topSingles: [],
-  topPairs: [],
+  preferred: new Set(),
+  validSet: new Set(),
+  openerResults: {},
+  openerRequestId: 0,
+  openerWorker: null,
   history: [],
   draftPattern: [0, 0, 0, 0, 0],
   candidates: [],
@@ -23,17 +25,20 @@ document.addEventListener("DOMContentLoaded", () => {
   cacheElements();
   bindTabs();
   bindCompare();
+  els.openerSize.addEventListener("input", renderOpenerRankings);
+  els.solverSuggestions.addEventListener("click", selectSuggestion);
+  els.possibleAnswers.addEventListener("click", selectSuggestion);
+  els.bestSuggestion.addEventListener("click", () => fillGuess(els.bestSuggestion.textContent));
   bindSolver();
   bindDictionaryUpload();
   renderFrequencyGrid();
   renderDraftTiles();
-  initializeWorker();
   loadBundledDictionary();
 });
 
 function cacheElements() {
   [
-    "dictionaryStatus", "dictionaryUpload", "heroWordCount", "singleResults", "pairResults",
+    "dictionaryStatus", "dictionaryUpload", "heroWordCount", "openerResults", "openerSize", "openerSizeLabel", "openerMode", "possibleAnswers", "preferredCount", "forceStatus",
     "wordOne", "wordTwo", "analyzeButton", "compareError", "manualScore", "manualScoreBar",
     "manualUniqueCount", "manualOverlap", "manualLetters", "solverGuess", "draftTiles",
     "applyFeedback", "solverError", "historyRows", "guessCounter", "undoGuess", "resetSolver",
@@ -70,7 +75,7 @@ function bindDictionaryUpload() {
     const file = event.target.files?.[0];
     if (!file) return;
     const text = await file.text();
-    useDictionaryText(text, file.name);
+    useDictionaryText(text, file.name, state.preferred);
     event.target.value = "";
   });
 }
@@ -91,35 +96,15 @@ function bindSolver() {
   els.resetSolver.addEventListener("click", resetSolver);
 }
 
-function initializeWorker() {
-  if (!window.Worker) return;
-  try {
-    state.solverWorker = new Worker("solver-worker.js");
-    state.solverWorker.addEventListener("message", event => {
-      const { requestId, suggestions, mode } = event.data;
-      if (requestId !== state.solverRequestId) return;
-      showSolverSuggestions(suggestions, mode);
-    });
-    state.solverWorker.addEventListener("error", () => {
-      hideRecommendationLoading();
-      els.suggestionExplanation.textContent = "The entropy worker could not start. Try reloading the page.";
-    });
-  } catch {
-    state.solverWorker = null;
-  }
-}
-
 async function loadBundledDictionary() {
   try {
-    const response = await fetch("words.txt", { cache: "no-store" });
-    if (!response.ok) throw new Error("Dictionary file not found");
-    const text = await response.text();
-    useDictionaryText(text, "words.txt");
+    const [valid, preferred] = await Promise.all([fetch("valid-wordle-words.txt"), fetch("words.txt")]);
+    if (!valid.ok || !preferred.ok) throw new Error("Missing word list");
+    const [validText, preferredText] = await Promise.all([valid.text(), preferred.text()]);
+    useDictionaryText(validText, "Bundled lists", new Set(parseDictionary(preferredText)), true);
   } catch (error) {
-    setDictionaryStatus("No dictionary loaded", false);
-    els.heroWordCount.textContent = "0";
-    els.singleResults.innerHTML = '<div class="empty-state">Add a words.txt file next to index.html or load a custom list above.</div>';
-    els.pairResults.innerHTML = '<div class="empty-state">Two-word rankings need a dictionary.</div>';
+    setDictionaryStatus("Could not load both word lists", false);
+    els.openerResults.textContent = "Add both dictionary files or load a custom valid-word list.";
   }
 }
 
@@ -132,28 +117,17 @@ function parseDictionary(text) {
   return [...unique];
 }
 
-function useDictionaryText(text, label) {
+function useDictionaryText(text, label, preferred = new Set(), bundled = false) {
   const words = parseDictionary(text);
+  if (!words.length) { setDictionaryStatus("No valid five-letter words", false); return; }
   state.words = words;
-  state.wordObjects = words.map(word => ({
-    word,
-    mask: wordMask(word),
-    score: coverageScore(word)
-  }));
-
-  state.wordObjects.sort((a, b) =>
-    b.score - a.score || a.word.localeCompare(b.word)
-  );
-
-  state.topSingles = state.wordObjects.slice(0, 10);
-  state.topPairs = findTopPairs(state.wordObjects, 10);
-  state.history = [];
-  state.candidates = [...state.words];
-
-  setDictionaryStatus(`${label}: ${words.length.toLocaleString()} valid words`, true);
+  state.validSet = new Set(words);
+  state.preferred = new Set([...preferred].filter(w => state.validSet.has(w)));
+  state.bundled = bundled;
+  state.openerResults = {};
+  setDictionaryStatus(`${words.length.toLocaleString()} valid · ${state.preferred.size.toLocaleString()} preferred`, true);
   els.heroWordCount.textContent = words.length.toLocaleString();
-  renderOpenerRankings();
-  resetSolver(false);
+  startOpeners(); resetSolver();
 }
 
 function setDictionaryStatus(text, ready) {
@@ -176,69 +150,41 @@ function coverageScore(input) {
   return score;
 }
 
-function findTopPairs(words, limit) {
-  const top = [];
-
-  const add = (a, b) => {
-    const score = a.score + b.score;
-    top.push({ first: a.word, second: b.word, score });
-    top.sort((x, y) =>
-      y.score - x.score ||
-      `${x.first}${x.second}`.localeCompare(`${y.first}${y.second}`)
-    );
-    if (top.length > limit) top.pop();
-  };
-
-  for (let i = 0; i < words.length - 1; i++) {
-    const a = words[i];
-
-    if (top.length === limit && a.score + words[i + 1].score < top[top.length - 1].score) {
-      break;
-    }
-
-    for (let j = i + 1; j < words.length; j++) {
-      const b = words[j];
-      const possibleScore = a.score + b.score;
-
-      if (top.length === limit && possibleScore < top[top.length - 1].score) break;
-      if ((a.mask & b.mask) !== 0) continue;
-      add(a, b);
-    }
+async function startOpeners() {
+  const requestId = ++state.openerRequestId;
+  state.openerWorker?.terminate(); renderOpenerRankings();
+  if (state.bundled) {
+    try {
+      const response = await fetch("opener-results.json");
+      if (!response.ok) throw new Error("Missing cache");
+      const data = await response.json();
+      if (requestId !== state.openerRequestId) return;
+      if (data.fingerprint !== dictionaryFingerprint(state.words)) throw new Error("Stale cache");
+      state.openerResults = data.results; renderOpenerRankings(); return;
+    } catch { if(requestId !== state.openerRequestId) return; }
   }
-
-  return top;
+  if (!window.Worker) { els.openerResults.textContent = "Web Workers required."; return; }
+  const worker = state.openerWorker = new Worker("opener-worker.js");
+  worker.onmessage = ({data}) => { if(data.requestId!==state.openerRequestId) return; state.openerResults[data.size]=data.results; renderOpenerRankings(); };
+  worker.onerror = () => { els.openerResults.textContent = "Opener calculation failed."; };
+  worker.postMessage({requestId,words:state.words});
 }
-
+function dictionaryFingerprint(words) {
+  let hash=2166136261;
+  for(const w of words) for(const c of w+"\n") hash=Math.imul(hash^c.charCodeAt(0),16777619)>>>0;
+  return hash;
+}
 function renderOpenerRankings() {
-  if (!state.topSingles.length) {
-    els.singleResults.innerHTML = '<div class="empty-state">No valid five-letter words were found.</div>';
-    els.pairResults.innerHTML = '<div class="empty-state">No valid combinations were found.</div>';
-    return;
-  }
-
-  els.singleResults.classList.remove("loading-list");
-  els.pairResults.classList.remove("loading-list");
-
-  els.singleResults.innerHTML = state.topSingles.map((item, index) =>
-    rankRow(index + 1, item.word.toUpperCase(), item.score, [...new Set(item.word)].sort().join("").toUpperCase())
-  ).join("");
-
-  els.pairResults.innerHTML = state.topPairs.map((item, index) => {
-    const letters = [...new Set(item.first + item.second)].sort().join("").toUpperCase();
-    return rankRow(index + 1, `${item.first.toUpperCase()} + ${item.second.toUpperCase()}`, item.score, letters);
-  }).join("") || '<div class="empty-state">No two words with ten unique, non-overlapping letters were found.</div>';
-
-  refreshInitialSolverSuggestion();
-}
-
-function rankRow(rank, wordText, score, letters) {
-  return `
-    <div class="rank-row">
-      <span class="rank-number">${String(rank).padStart(2, "0")}</span>
-      <div class="rank-word">${wordText}<small>${letters}</small></div>
-      <div class="rank-score"><strong>${score.toFixed(2)}%</strong><span>coverage</span></div>
-    </div>
-  `;
+  const n=Number(els.openerSize.value);
+  els.openerSizeLabel.textContent = `${n} ${n===1?'word':'words'}`;
+  els.openerMode.textContent = n<=2 ? "Exact ranking" : "Best found · beam search";
+  const results=state.openerResults[n];
+  if(!results) { els.openerResults.innerHTML='<div class="empty-state">Calculating combinations…</div>'; return; }
+  els.openerResults.innerHTML=results.map((r,i)=>{
+    const covered=[...new Set(r.words.join(''))].sort().join('').toUpperCase();
+    const missing=[...'ABCDEFGHIJKLMNOPQRSTUVWXYZ'].filter(c=>!covered.includes(c)).join('');
+    return `<div class="rank-row"><span class="rank-number">${String(i+1).padStart(2,'0')}</span><div class="rank-word">${r.words.join(' + ').toUpperCase()}<small>Covered: ${covered} · Missing: ${missing||'None'}</small></div><div class="rank-score"><strong>${r.count}/26</strong><span>${r.score.toFixed(2)}% weighted</span></div></div>`;
+  }).join('') || '<div class="empty-state">Not enough distinct words.</div>';
 }
 
 function analyzeManualWords() {
@@ -350,6 +296,9 @@ function applySolverFeedback() {
     return;
   }
 
+  if (!state.validSet.has(guess)) { els.solverError.textContent = "Not in the valid Wordle word list."; return; }
+  if (state.history.some(row => row.key === 242)) { els.solverError.textContent = "Already solved. Undo or reset to continue."; return; }
+
   const historyEntry = {
     guess,
     pattern: [...state.draftPattern],
@@ -364,13 +313,7 @@ function applySolverFeedback() {
   state.draftPattern = [0, 0, 0, 0, 0];
   renderDraftTiles();
 
-  if (state.candidates.length === 0) {
-    showNoCandidates();
-  } else if (state.candidates.length === 1) {
-    showSolvedCandidate(state.candidates[0]);
-  } else {
-    requestSolverSuggestions();
-  }
+  refreshSolver();
 }
 
 function filterCandidatesFromHistory() {
@@ -396,130 +339,64 @@ function renderSolverHistory() {
 
 function undoSolverGuess() {
   if (!state.history.length) return;
-  state.history.pop();
-  filterCandidatesFromHistory();
-  renderSolverHistory();
-
-  if (state.history.length === 0) {
-    refreshInitialSolverSuggestion();
-  } else if (state.candidates.length === 1) {
-    showSolvedCandidate(state.candidates[0]);
-  } else {
-    requestSolverSuggestions();
+  state.history.pop(); els.solverError.textContent="";
+  filterCandidatesFromHistory(); renderSolverHistory(); refreshSolver();
+}
+function resetSolver() {
+  state.history=[]; state.candidates=[...state.words];
+  els.solverGuess.value=""; state.draftPattern=[0,0,0,0,0]; els.solverError.textContent="";
+  renderDraftTiles(); renderSolverHistory(); refreshSolver();
+}
+function fillGuess(word) {
+  if(state.history.length>=6 || state.history.some(r=>r.key===242)) return;
+  if(!state.validSet.has(word.toLowerCase())) return;
+  els.solverGuess.value=word.toUpperCase(); state.draftPattern=[0,0,0,0,0]; renderDraftTiles();
+}
+function selectSuggestion(e) {const button=e.target.closest('[data-guess]');if(button)fillGuess(button.dataset.guess);}
+function renderPossibleAnswers() {
+  const preferred=state.candidates.filter(w=>state.preferred.has(w));
+  const other=state.candidates.filter(w=>!state.preferred.has(w));
+  const order=(a,b)=>coverageScore(b)-coverageScore(a)||a.localeCompare(b);
+  preferred.sort(order); other.sort(order);
+  els.preferredCount.textContent=`${preferred.length.toLocaleString()} preferred / ${state.candidates.length.toLocaleString()} total`;
+  els.possibleAnswers.innerHTML=[...preferred,...other].slice(0,5).map(w=>`<button type="button" class="mini-row suggestion-button" data-guess="${w}"><strong>${w.toUpperCase()}</strong><span>${state.preferred.has(w)?'Preferred answer':'Other valid answer'}</span></button>`).join('')||'<div class="empty-state">No matching answers.</div>';
+}
+function cancelSolver() { state.solverRequestId++; state.solverWorker?.terminate(); state.solverWorker=null; }
+function refreshSolver() {
+  cancelSolver(); hideRecommendationLoading(); renderPossibleAnswers();
+  const n=state.candidates.length, turns=6-state.history.length;
+  els.candidateCount.textContent=n.toLocaleString();
+  els.bestSuggestion.disabled=true; els.bestSuggestion.textContent="—"; els.solverSuggestions.innerHTML="";
+  els.applyFeedback.disabled=turns===0||state.history.some(r=>r.key===242);
+  if(!n){els.solverMode.textContent="Check feedback";els.suggestionExplanation.textContent="No valid word matches every feedback row.";els.forceStatus.textContent="Unknown · inconsistent feedback";return;}
+  if(state.history.some(r=>r.key===242)){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.solverMode.textContent="Solved";els.suggestionExplanation.textContent="All five letters are green.";els.forceStatus.textContent="Solved";return;}
+  if(!turns){els.solverMode.textContent="No turns left";els.suggestionExplanation.textContent="Six guesses used.";els.forceStatus.textContent="No · no guesses left";return;}
+  if(n===1){els.bestSuggestion.textContent=state.candidates[0].toUpperCase();els.bestSuggestion.disabled=false;els.solverMode.textContent="One candidate";els.suggestionExplanation.textContent="Only one valid answer remains.";els.forceStatus.textContent="Yes · guaranteed in 1 guess";return;}
+  requestSolverSuggestions(turns);
+}
+async function requestSolverSuggestions(turns) {
+  const requestId=state.solverRequestId; showRecommendationLoading();
+  els.forceStatus.textContent=state.candidates.length<=turns?"Yes · guess remaining candidates in sequence":"Checking…";
+  if(state.bundled && state.history.length===0) {
+    try {const response=await fetch("initial-solver.json");if(!response.ok)throw new Error();const data=await response.json();if(requestId!==state.solverRequestId)return;if(data.fingerprint!==dictionaryFingerprint(state.words))throw new Error();showSolverSuggestions(data.suggestions,data.force);return;}catch{if(requestId!==state.solverRequestId)return;}
   }
+  if(!window.Worker){hideRecommendationLoading();els.suggestionExplanation.textContent="Web Worker support required.";els.forceStatus.textContent="Unknown";return;}
+  const worker=state.solverWorker=new Worker("solver-worker.js");
+  worker.onmessage=({data})=>{if(data.requestId!==state.solverRequestId)return;showSolverSuggestions(data.suggestions,data.force);worker.terminate();if(state.solverWorker===worker)state.solverWorker=null;};
+  worker.onerror=()=>{if(requestId!==state.solverRequestId)return;hideRecommendationLoading();els.suggestionExplanation.textContent="Calculation failed. Undo or reset to retry.";els.forceStatus.textContent="Unknown";};
+  worker.postMessage({requestId,candidates:state.candidates,allWords:state.words,turns});
 }
-
-function resetSolver(refresh = true) {
-  state.history = [];
-  state.candidates = [...state.words];
-  state.solverRequestId++;
-  els.solverGuess.value = "";
-  state.draftPattern = [0, 0, 0, 0, 0];
-  els.solverError.textContent = "";
-  renderDraftTiles();
-  renderSolverHistory();
-  els.candidateCount.textContent = state.candidates.length ? state.candidates.length.toLocaleString() : "—";
-
-  if (refresh) refreshInitialSolverSuggestion();
-  else refreshInitialSolverSuggestion();
-}
-
-function refreshInitialSolverSuggestion() {
+function showRecommendationLoading() {els.recommendationLoading.classList.remove("hidden");els.recommendationContent.classList.add("hidden");els.solverMode.textContent="Calculating";}
+function hideRecommendationLoading() {els.recommendationLoading.classList.add("hidden");els.recommendationContent.classList.remove("hidden");}
+function showSolverSuggestions(suggestions,force) {
   hideRecommendationLoading();
-
-  if (!state.topSingles.length) {
-    els.bestSuggestion.textContent = "—";
-    els.suggestionExplanation.textContent = "Load a dictionary to generate a suggestion.";
-    els.solverSuggestions.innerHTML = '<div class="empty-state">Suggestions appear here after the dictionary loads.</div>';
-    els.solverMode.textContent = "Frequency opener";
-    return;
-  }
-
-  const best = state.topSingles[0];
-  els.bestSuggestion.textContent = best.word.toUpperCase();
-  els.suggestionExplanation.textContent =
-    `${best.score.toFixed(2)}% dictionary-frequency coverage across ${new Set(best.word).size} unique letters. Apply Wordle feedback to switch to entropy-based suggestions.`;
-  els.solverMode.textContent = "Frequency opener";
-  els.candidateCount.textContent = state.words.length.toLocaleString();
-
-  els.solverSuggestions.innerHTML = state.topSingles.slice(1, 6).map(item => `
-    <div class="mini-row">
-      <strong>${item.word.toUpperCase()}</strong>
-      <span>${item.score.toFixed(2)}% coverage</span>
-    </div>
-  `).join("");
-}
-
-function requestSolverSuggestions() {
-  if (!state.solverWorker) {
-    els.suggestionExplanation.textContent = "Entropy suggestions require Web Worker support in your browser.";
-    return;
-  }
-
-  state.solverRequestId++;
-  const requestId = state.solverRequestId;
-  showRecommendationLoading();
-
-  state.solverWorker.postMessage({
-    requestId,
-    candidates: state.candidates,
-    allWords: state.words
-  });
-}
-
-function showRecommendationLoading() {
-  els.recommendationLoading.classList.remove("hidden");
-  els.recommendationContent.classList.add("hidden");
-  els.solverMode.textContent = "Entropy";
-}
-
-function hideRecommendationLoading() {
-  els.recommendationLoading.classList.add("hidden");
-  els.recommendationContent.classList.remove("hidden");
-}
-
-function showSolverSuggestions(suggestions, mode) {
-  hideRecommendationLoading();
-
-  if (!suggestions?.length) {
-    els.bestSuggestion.textContent = "—";
-    els.suggestionExplanation.textContent = "No suggestion could be calculated.";
-    return;
-  }
-
-  const best = suggestions[0];
-  els.bestSuggestion.textContent = best.word.toUpperCase();
-  els.solverMode.textContent = mode === "full" ? "Full entropy" : "Smart entropy";
-  els.suggestionExplanation.textContent =
-    `${best.entropy.toFixed(3)} bits of expected information. ${best.isCandidate ? "It can also be the answer." : "It is used as an information probe."}`;
-
-  els.solverSuggestions.innerHTML = suggestions.slice(1, 6).map(item => `
-    <div class="mini-row">
-      <strong>${item.word.toUpperCase()}</strong>
-      <span>${item.entropy.toFixed(3)} bits${item.isCandidate ? " · possible" : ""}</span>
-    </div>
-  `).join("");
-}
-
-function showNoCandidates() {
-  state.solverRequestId++;
-  hideRecommendationLoading();
-  els.bestSuggestion.textContent = "NONE";
-  els.solverMode.textContent = "Check feedback";
-  els.suggestionExplanation.textContent =
-    "No dictionary word matches all feedback rows. Check the tile colors, especially repeated letters.";
-  els.solverSuggestions.innerHTML = '<div class="empty-state">Undo the last row or reset the solver.</div>';
-  els.candidateCount.textContent = "0";
-}
-
-function showSolvedCandidate(word) {
-  state.solverRequestId++;
-  hideRecommendationLoading();
-  els.bestSuggestion.textContent = word.toUpperCase();
-  els.solverMode.textContent = "One candidate";
-  els.suggestionExplanation.textContent = "Only one dictionary candidate remains.";
-  els.solverSuggestions.innerHTML = '<div class="empty-state">The remaining candidate is the direct recommendation.</div>';
-  els.candidateCount.textContent = "1";
+  if(!suggestions?.length){els.suggestionExplanation.textContent="No suggestion available.";return;}
+  const best=suggestions[0], turns=6-state.history.length;
+  els.bestSuggestion.textContent=best.word.toUpperCase();els.bestSuggestion.disabled=false;
+  els.solverMode.textContent=force.status==='yes'?'Proven strategy':turns===1?'Final guess':turns===2?'Worst-case split':'Full entropy';
+  els.suggestionExplanation.textContent=`${best.entropy.toFixed(3)} bits · at most ${best.worst} candidates after a non-winning result. ${best.isCandidate?'Possible answer.':'Information probe.'}`;
+  els.forceStatus.textContent=force.status==='yes'?`Yes · guaranteed within ${turns} remaining guesses, starting with ${best.word.toUpperCase()}`:force.status==='no'?`No · cannot guarantee a win in ${turns} remaining ${turns===1?'guess':'guesses'}`:'Unknown · no proof found within search limits';
+  els.solverSuggestions.innerHTML=suggestions.slice(1,6).map(item=>`<button type="button" class="mini-row suggestion-button" data-guess="${item.word}"><strong>${item.word.toUpperCase()}</strong><span>${item.entropy.toFixed(3)} bits · ${item.isCandidate?'possible':'probe'}</span></button>`).join('');
 }
 
 function renderFrequencyGrid() {

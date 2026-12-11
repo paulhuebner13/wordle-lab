@@ -1,89 +1,31 @@
 # Wordle Lab
 
-A static, browser-only Wordle analysis site with four tabs:
+Static browser-only Wordle analysis with four tabs: Best Openers, Word Check, Solver and Method.
 
-- **Best Openers** — top 10 one-word and two-word combinations by English dictionary letter-frequency coverage
-- **Word Check** — manually compare one or two five-letter words
-- **Solver** — apply Wordle feedback and get entropy-based next-guess recommendations
-- **Method** — explains the scoring logic and frequency values
+## Dictionaries
 
-## Dictionary
+- `valid-wordle-words.txt`: all 14,855 accepted guesses and potential answers. All candidates have equal weight in the solver.
+- `words.txt`: 2,350 preferred answers. Only the separate five possible-solutions suggestions prioritize these words; the solver does not exclude or downweight other valid words. Within each preferred group, suggestions are ordered by letter-frequency coverage (not calibrated answer probability).
+- Custom valid lists are parsed locally; the preferred list is intersected with the custom list.
 
-The site loads `words.txt` from the project root.
+## Solver
 
-Only lines matching exactly five ASCII letters are used:
+Exact Wordle feedback (green first, then yellow, consuming each answer letter once). Every valid word is tested for entropy against all surviving candidates, including the first turn. With two attempts left, minimizing the worst non-winning feedback bucket takes precedence; with one attempt left, only possible answers are considered.
 
-```text
-raise
-clout
-stare
-```
+A proven forced win takes precedence over entropy. The guarantee indicator distinguishes yes, no and unknown. Sequential guesses and feedback partitions give constructive proofs; bounded exhaustive recursion is used for candidate sets of up to 85 words, with a time budget. No is shown only when impossibility is established. Unknown means the proof search is inconclusive, not that a win is impossible. The indicator is recalculated at each turn, so following an unproven alternative does not preserve a guarantee. Normal mode (not hard mode).
 
-Capitalization does not matter. Duplicates are removed automatically.
+## Openers
 
-You can also use **Load custom list** in the website. That file is processed locally in the browser and is not uploaded anywhere.
+Select 1–6 words using the slider. Optimize distinct letters first, then the original weighted letter frequencies. The score is a sum of the supplied approximate frequency weights, not a probability. Single and pair rankings are exact; larger combinations use a beam search. Bundled precomputed results include five-word combinations with 25 distinct letters and six-word combinations with all 26 letters (both maximum possible letter counts). Custom lists are searched in a Web Worker; larger custom combinations may be suboptimal. Word Check remains available for manual one- or two-word comparison.
+
+The bundled `initial-solver.json` and `opener-results.json` provide instant initial results. A dictionary fingerprint guards against stale caches, and the browser recalculates if the valid list changes.
 
 ## Run locally
 
-Because the app loads `words.txt` with `fetch()`, use a local web server instead of double-clicking `index.html`.
-
-### Option A: Python
+From the repository root:
 
 ```bash
 python -m http.server 8000
 ```
 
-Then open:
-
-```text
-http://localhost:8000
-```
-
-### Option B: VS Code
-
-Install the "Live Server" extension, right-click `index.html`, and choose **Open with Live Server**.
-
-## GitHub
-
-Create an empty GitHub repository, then run:
-
-```bash
-git init
-git add .
-git commit -m "Initial Wordle Lab website"
-git branch -M main
-git remote add origin https://github.com/YOUR_USERNAME/wordle-lab.git
-git push -u origin main
-```
-
-## Deploy
-
-### GitHub Pages
-
-In the GitHub repository:
-
-1. Open **Settings**
-2. Open **Pages**
-3. Under **Build and deployment**, choose **Deploy from a branch**
-4. Select `main` and `/ (root)`
-5. Save
-
-### Vercel
-
-1. Open Vercel
-2. Choose **Add New → Project**
-3. Import the GitHub repository
-4. Framework preset can remain **Other**
-5. No build command is required
-6. Deploy
-
-## Solver details
-
-The solver uses exact Wordle duplicate-letter feedback:
-
-1. Green matches are assigned first.
-2. Remaining answer letters are counted.
-3. Yellow matches consume those remaining counts.
-4. Candidates producing a different feedback pattern are removed.
-
-For smaller candidate sets, all dictionary guesses are evaluated with full entropy. For larger sets, the solver first creates a high-quality shortlist using the remaining candidates' positional and letter-presence frequencies, then evaluates entropy on that shortlist. This keeps the website responsive with large dictionaries.
+Open http://localhost:8000. Deploy the static files to GitHub Pages from `main` / root. No dependencies or build step are needed.
