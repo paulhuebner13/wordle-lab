@@ -1072,3 +1072,27 @@ footer {
 .missing-row { display: grid; gap: 6px; margin-top: 14px; }
 .missing-row strong { font-size: 13px; overflow-wrap: anywhere; }
 @media (max-width: 650px) { .topbar { min-height: 60px; } .required-form { padding: 12px 15px; } .opener-header .pill { display: inline-block; } .rank-word { letter-spacing: .035em; } }
+
+/* Between */
+.between-layout { display: grid; grid-template-columns: minmax(0, .9fr) minmax(0, 1.1fr); gap: 18px; align-items: start; }
+.between-card { padding: 22px; display: grid; gap: 20px; }
+.between-inputs { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 14px; }
+.between-anchor { display: grid; gap: 14px; }
+.between-anchor input { min-width: 0; padding: 12px; font-size: 17px; letter-spacing: .08em; }
+#betweenDistanceA, #betweenDistanceB { font-variant-numeric: tabular-nums; letter-spacing: 0; text-transform: none; }
+.between-slider { padding: 8px 0 2px; }
+.between-slider-heading { display: flex; justify-content: space-between; align-items: center; margin-bottom: 6px; font-size: 13px; }
+.between-slider-heading label { color: var(--muted); font-weight: 650; }
+#betweenPercent { color: var(--green-bright); font-variant-numeric: tabular-nums; }
+#betweenRatio { display: block; width: 100%; accent-color: var(--green); margin: 8px 0; cursor: pointer; }
+.between-card .form-error { margin: 0; }
+.between-neighbors { display: grid; grid-template-columns: minmax(0,1fr) minmax(0,1.25fr) minmax(0,1fr); padding: 16px 20px 20px; gap: 8px; align-items: stretch; }
+.between-neighbors > .empty-state { grid-column: 1 / -1; padding: 20px 0; }
+.between-word { background: var(--surface-2); border: 1px solid var(--border); border-radius: 12px; padding: 14px 5px; text-align: center; display: flex; flex-direction: column; justify-content: center; gap: 9px; min-width: 0; }
+.between-word strong { font-size: clamp(13px, 2vw, 21px); letter-spacing: .055em; }
+.between-word-main { background: rgba(106,170,100,.12); border-color: var(--green); }
+.between-word-main strong { color: var(--green-bright); font-size: clamp(17px, 2.5vw, 28px); }
+.between-word-meta { color: var(--muted); font-size: 10px; }
+.between-solution-header { border-top: 1px solid var(--border-soft); }
+@media (max-width: 800px) { .between-layout { grid-template-columns: 1fr; } }
+@media (max-width: 450px) { .between-card { padding: 16px; } .between-neighbors { padding: 12px; gap: 5px; } .between-word strong { font-size: 15px; } .between-word-main strong { font-size: 20px; } }

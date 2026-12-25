@@ -6,7 +6,7 @@
   <meta name="description" content="Wordle opener analysis, word coverage comparison, and an entropy-based Wordle solver." />
   <title>Wordle Lab</title>
   <link rel="icon" href="favicon.svg" type="image/svg+xml" />
-  <link rel="stylesheet" href="styles.css?v=3" />
+  <link rel="stylesheet" href="styles.css?v=4" />
 </head>
 <body>
   <div class="page-shell">
@@ -38,6 +38,7 @@
         <button class="tab active" data-tab="openers">Best Openers</button>
         <button class="tab" data-tab="compare">Word Check</button>
         <button class="tab" data-tab="solver">Solver</button>
+        <button class="tab" data-tab="between">Between</button>
         <button class="tab" data-tab="method">Method</button>
       </nav>
 
@@ -177,6 +178,52 @@
         </div>
       </section>
 
+      <section id="between" class="tab-panel">
+        <div class="section-heading"><h2>Between</h2></div>
+        <div class="between-layout">
+          <form id="betweenForm" class="panel between-card">
+            <div class="between-inputs">
+              <div class="between-anchor">
+                <div class="field-group">
+                  <label for="betweenWordA">Word A</label>
+                  <input id="betweenWordA" maxlength="5" autocomplete="off" spellcheck="false" placeholder="CRANE" />
+                </div>
+                <div class="field-group">
+                  <label for="betweenDistanceA">Distance A</label>
+                  <input id="betweenDistanceA" inputmode="decimal" autocomplete="off" value="1" />
+                </div>
+              </div>
+              <div class="between-anchor">
+                <div class="field-group">
+                  <label for="betweenWordB">Word B</label>
+                  <input id="betweenWordB" maxlength="5" autocomplete="off" spellcheck="false" placeholder="PLANT" />
+                </div>
+                <div class="field-group">
+                  <label for="betweenDistanceB">Distance B</label>
+                  <input id="betweenDistanceB" inputmode="decimal" autocomplete="off" value="1" />
+                </div>
+              </div>
+            </div>
+            <div class="between-slider">
+              <div class="between-slider-heading"><label for="betweenRatio">Position</label><strong id="betweenPercent">50%</strong></div>
+              <input id="betweenRatio" type="range" min="0" max="10000" step="1" value="5000" aria-label="Relative position from word A to word B" />
+              <div class="slider-labels"><span id="betweenLabelA">A</span><span id="betweenLabelB">B</span></div>
+            </div>
+            <button type="submit" class="button button-primary full-width">Find word</button>
+            <p id="betweenError" class="form-error" role="alert"></p>
+          </form>
+
+          <article class="panel between-results">
+            <div class="panel-header compact"><h3>Estimate</h3><span class="pill" id="betweenRank">—</span></div>
+            <div id="betweenNeighbors" class="between-neighbors" aria-live="polite">
+              <div class="empty-state">Enter both words.</div>
+            </div>
+            <div class="panel-header compact between-solution-header"><h3>Nearby solutions</h3><span class="pill">Solution list</span></div>
+            <div id="betweenSolutions" class="mini-ranking" aria-live="polite"></div>
+          </article>
+        </div>
+      </section>
+
       <section id="method" class="tab-panel">
         <div class="section-heading"><h2>Method</h2></div>
 
@@ -184,6 +231,7 @@
           <article class="panel method-card"><h3>Openers</h3><p>Solution list only. Unique letters first, weighted frequency second. Exact with up to two free words; beam search otherwise.</p></article>
           <article class="panel method-card"><h3>Solver</h3><p>All valid words, equal weight. Exact feedback and entropy. Worst-case split with two guesses left.</p></article>
           <article class="panel method-card"><h3>Guarantee</h3><p>Yes = proven strategy. No = impossible to guarantee. Unknown = not proven. Preferred answers affect only the separate solutions list.</p></article>
+          <article class="panel method-card"><h3>Between</h3><p>Alphabetical word rank, interpolated by distance A / (A + B). Nearest rank plus adjacent words; nearby solutions are ranked within the anchor interval. An estimate, not the game's exact dictionary.</p></article>
         </div>
 
         <article class="panel frequency-panel">
@@ -205,6 +253,6 @@
     </footer>
   </div>
 
-  <script src="app.js?v=3"></script>
+  <script src="app.js?v=4"></script>
 </body>
 </html>

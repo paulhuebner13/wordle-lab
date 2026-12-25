@@ -8,6 +8,9 @@ const LETTER_FREQUENCY = {
 const state = {
   words: [],
   preferred: new Set(),
+  betweenWords: [],
+  betweenPreferred: new Set(),
+  betweenLoadError: false,
   sourcePreferred: new Set(),
   requiredOpeners: [],
   openerError: "",
@@ -29,6 +32,7 @@ document.addEventListener("DOMContentLoaded", () => {
   bindTabs();
   bindCompare();
   bindOpeners();
+  bindBetween();
   els.solverSuggestions.addEventListener("click", selectSuggestion);
   els.possibleAnswers.addEventListener("click", selectSuggestion);
   els.bestSuggestion.addEventListener("click", () => fillGuess(els.bestSuggestion.textContent));
@@ -46,7 +50,10 @@ function cacheElements() {
     "manualUniqueCount", "manualOverlap", "manualLetters", "solverGuess", "draftTiles",
     "applyFeedback", "solverError", "historyRows", "guessCounter", "undoGuess", "resetSolver",
     "bestSuggestion", "suggestionExplanation", "candidateCount", "solverSuggestions",
-    "solverMode", "recommendationLoading", "recommendationContent", "frequencyGrid"
+    "solverMode", "recommendationLoading", "recommendationContent", "frequencyGrid",
+    "betweenForm", "betweenWordA", "betweenWordB", "betweenDistanceA", "betweenDistanceB",
+    "betweenRatio", "betweenPercent", "betweenLabelA", "betweenLabelB", "betweenError",
+    "betweenRank", "betweenNeighbors", "betweenSolutions"
   ].forEach(id => els[id] = document.getElementById(id));
 }
 
@@ -100,6 +107,105 @@ function updateRequiredOpeners() {
   startOpeners();
 }
 
+// Between uses the bundled full dictionary independently of custom solver lists.
+function parseBetweenDistance(text) {
+  const value = String(text).trim().replace(",", ".");
+  if (!/^(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(value)) return NaN;
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : NaN;
+}
+
+function betweenRatio(a, b) {
+  if (!Number.isFinite(a) || !Number.isFinite(b) || a < 0 || b < 0 || (a === 0 && b === 0)) return NaN;
+  // Scale before addition to avoid overflow for large input values.
+  const scale = Math.max(a, b);
+  return (a / scale) / (a / scale + b / scale);
+}
+
+function estimateBetween(words, preferred, first, second, distanceA, distanceB) {
+  const a = words.indexOf(first), b = words.indexOf(second);
+  const ratio = betweenRatio(distanceA, distanceB);
+  if (a < 0 || b < 0 || a === b || !Number.isFinite(ratio)) return null;
+  const position = a + (b - a) * ratio;
+  const center = Math.round(position);
+  const neighbors = [-1, 0, 1].map(offset => {
+    const index = center + offset;
+    return index >= 0 && index < words.length
+      ? { word: words[index], index, offset, preferred: preferred.has(words[index]) }
+      : null;
+  });
+  const nearby = [];
+  for (let i = Math.min(a, b); i <= Math.max(a, b); i++) {
+    if (preferred.has(words[i])) nearby.push({ word: words[i], index: i, offset: i - center });
+  }
+  nearby.sort((x, y) => Math.abs(x.index - position) - Math.abs(y.index - position) || x.index - y.index);
+  return { ratio, position, center, neighbors, nearby: nearby.slice(0, 5) };
+}
+
+function bindBetween() {
+  els.betweenForm.addEventListener("submit", event => { event.preventDefault(); renderBetween(); });
+  for (const input of [els.betweenWordA, els.betweenWordB]) {
+    input.addEventListener("input", () => {
+      input.value = input.value.replace(/[^a-zA-Z]/g, "").slice(0, 5).toUpperCase();
+      renderBetween();
+    });
+  }
+  for (const input of [els.betweenDistanceA, els.betweenDistanceB]) input.addEventListener("input", renderBetween);
+  els.betweenRatio.addEventListener("input", () => {
+    const fraction = Number(els.betweenRatio.value) / 10000;
+    let total = parseBetweenDistance(els.betweenDistanceA.value) + parseBetweenDistance(els.betweenDistanceB.value);
+    if (!Number.isFinite(total) || total <= 0) total = 100;
+    els.betweenDistanceA.value = String(Number((fraction * total).toPrecision(12)));
+    els.betweenDistanceB.value = String(Number(((1 - fraction) * total).toPrecision(12)));
+    renderBetween();
+  });
+  renderBetween();
+}
+
+function renderBetween() {
+  const first = els.betweenWordA.value.trim().toLowerCase();
+  const second = els.betweenWordB.value.trim().toLowerCase();
+  const da = parseBetweenDistance(els.betweenDistanceA.value);
+  const db = parseBetweenDistance(els.betweenDistanceB.value);
+  const ratio = betweenRatio(da, db);
+  els.betweenLabelA.textContent = first.toUpperCase() || "A";
+  els.betweenLabelB.textContent = second.toUpperCase() || "B";
+  els.betweenRatio.disabled = !Number.isFinite(ratio);
+  if (Number.isFinite(ratio)) {
+    els.betweenRatio.value = Math.round(ratio * 10000);
+    els.betweenPercent.textContent = (ratio * 100).toLocaleString("en", {maximumFractionDigits: 2}) + "%";
+  } else els.betweenPercent.textContent = "—";
+
+  els.betweenError.textContent = "";
+  els.betweenRank.textContent = "—";
+  els.betweenSolutions.innerHTML = "";
+  function empty(message, error = "") {
+    els.betweenNeighbors.innerHTML = '<div class="empty-state"></div>';
+    els.betweenNeighbors.firstElementChild.textContent = message;
+    els.betweenError.textContent = error;
+  }
+  if (!state.betweenWords.length) { empty(state.betweenLoadError ? "Word lists unavailable." : "Loading words…"); return; }
+  if (!first || !second) { empty("Enter both words."); return; }
+  if (first.length !== 5 || second.length !== 5) { empty("Enter two five-letter words."); return; }
+  if (!Number.isFinite(ratio)) { empty("No estimate.", "Use non-negative distances, not both zero."); return; }
+  const missing = [first, second].filter(w => !state.betweenWords.includes(w));
+  if (missing.length) { empty("No estimate.", "Not in valid word list: " + [...new Set(missing)].join(", ").toUpperCase()); return; }
+  if (first === second) { empty("No estimate.", "Choose two different words."); return; }
+
+  const result = estimateBetween(state.betweenWords, state.betweenPreferred, first, second, da, db);
+  els.betweenRank.textContent = "#" + (result.center + 1).toLocaleString("en") + " / " + state.betweenWords.length.toLocaleString("en");
+  els.betweenNeighbors.innerHTML = result.neighbors.map((item, i) => {
+    const label = ["Previous", "Estimate", "Next"][i];
+    return '<div class="between-word' + (i === 1 ? ' between-word-main' : '') + '"><span class="muted-label">' + label + '</span><strong>' +
+      (item ? item.word.toUpperCase() : "—") + '</strong><span class="between-word-meta">' +
+      (item ? (item.preferred ? "Solution list" : "Valid word") : "") + '</span></div>';
+  }).join("");
+  els.betweenSolutions.innerHTML = result.nearby.map(item => {
+    const offset = item.offset === 0 ? "Exact estimate" : (item.offset > 0 ? "+" : "−") + Math.abs(item.offset) + (Math.abs(item.offset) === 1 ? " word" : " words");
+    return '<div class="mini-row"><strong>' + item.word.toUpperCase() + '</strong><span>' + offset + '</span></div>';
+  }).join("") || '<div class="empty-state">No solution words in this interval.</div>';
+}
+
 function bindDictionaryUpload() {
   els.dictionaryUpload.addEventListener("change", async event => {
     const file = event.target.files?.[0];
@@ -131,8 +237,13 @@ async function loadBundledDictionary() {
     const [valid, preferred] = await Promise.all([fetch("valid-wordle-words.txt"), fetch("words.txt")]);
     if (!valid.ok || !preferred.ok) throw new Error("Missing word list");
     const [validText, preferredText] = await Promise.all([valid.text(), preferred.text()]);
-    useDictionaryText(validText, "Bundled lists", new Set(parseDictionary(preferredText)), true);
+    const preferredWords = new Set(parseDictionary(preferredText));
+    state.betweenWords = parseDictionary(validText).sort();
+    state.betweenPreferred = preferredWords;
+    renderBetween();
+    useDictionaryText(validText, "Bundled lists", preferredWords, true);
   } catch (error) {
+    if (!state.betweenWords.length) { state.betweenLoadError = true; renderBetween(); }
     setDictionaryStatus("Could not load both word lists", false);
     els.openerResults.textContent = "Add both dictionary files or load a custom valid-word list.";
   }
